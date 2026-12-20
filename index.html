@@ -58,6 +58,8 @@ tr.stop td{color:var(--mute);font-style:italic;background:light-dark(#f7f9fc,#0f
 .conf-Alta{color:#1f9d55}.conf-Media{color:#d18a00}.conf-Baja{color:var(--storm)}
 .best{display:flex;gap:8px;flex-wrap:wrap}
 .best button{font-weight:400}
+.keyBanner{margin-top:14px;padding:12px 14px;border-radius:12px;background:light-dark(#eef8ff,#132c47);border-left:4px solid var(--sky);display:grid;gap:8px}
+.keyBanner[hidden]{display:none}
 .stopsBox{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
 .stopsBox h3{margin:0 0 4px;font-size:17px}
 #stopList{margin:12px 0;padding:0;list-style:none;display:grid;gap:8px}
@@ -85,6 +87,10 @@ tr.stop td{color:var(--mute);font-style:italic;background:light-dark(#f7f9fc,#0f
     <label>Hora de salida<input id="dep" type="datetime-local" required></label>
     <button id="go" type="submit">Calcular viaje</button>
   </form>
+  <div id="keyBanner" class="keyBanner">
+    <span>Ahora las rutas salen de <b>OpenStreetMap</b>, sin datos de tráfico. Para usar <b>Google Maps</b>, pega aquí tu clave de API:</span>
+    <div class="row"><input id="gkey2" type="password" placeholder="AIza..." autocomplete="off" aria-label="Clave API de Google Maps"><button type="button" id="saveKey">Usar Google Maps</button></div>
+  </div>
   <details style="margin-top:14px">
     <summary>Opciones: ruta y modelo meteorológico</summary>
     <div class="grid">
@@ -625,7 +631,13 @@ $('gkey').value = store.get('mr_key') || '';
 $('orig').value = store.get('mr_orig') || '';
 $('dest').value = store.get('mr_dest') || '';
 $('prov').value = store.get('mr_prov') || ($('gkey').value ? 'google' : 'osrm');
-$('gkey').addEventListener('input', () => { const k = $('gkey').value.trim(); $('prov').value = k ? 'google' : 'osrm'; store.set('mr_key', k); store.set('mr_prov', $('prov').value); });
+const syncBanner = () => { $('keyBanner').hidden = !!$('gkey').value.trim(); };
+syncBanner();
+$('saveKey').addEventListener('click', () => { const k = $('gkey2').value.trim();
+  if(!/^AIza[\w-]{20,}$/.test(k)){ status('Esa clave no parece válida: debe empezar por «AIza» y tener unos 39 caracteres.', true); return; }
+  $('gkey').value = k; $('prov').value = 'google'; store.set('mr_key', k); store.set('mr_prov', 'google'); $('gkey2').value = '';
+  syncBanner(); status('Clave guardada. Las rutas se calcularán con Google Maps.'); });
+$('gkey').addEventListener('input', () => { const k = $('gkey').value.trim(); $('prov').value = k ? 'google' : 'osrm'; store.set('mr_key', k); store.set('mr_prov', $('prov').value); syncBanner(); });
 $('prov').addEventListener('change', () => { store.set('mr_prov', $('prov').value);
   if($('prov').value==='google' && !$('gkey').value.trim()) status('Para usar Google Maps, pega antes tu clave de API en el campo de al lado.', true); });
 $('stopLen').innerHTML = lenOpts(+(store.get('mr_len')||20));
