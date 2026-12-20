@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meteo en ruta</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#f4f7fb,#0a1626);--card:light-dark(#ffffff,#11233a);--ink:light-dark(#0b1b2e,#e8f1fb);
+  --mute:light-dark(#566579,#9db0c6);--line:light-dark(#dbe3ee,#22395a);--sea:#0a2540;--sky:#8fd3ff;--accent:#ff5c8a;
+  --rain:#2f80ed;--snow:#8e7cf0;--fog:#8a97a8;--sun:#f2b705;--cloud:#9aa9bb;--storm:#e0443e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--sea);color:#fff;padding:22px 16px 18px}
+header .in,main{max-width:1240px;margin:0 auto}
+h1{font-weight:300;font-size:clamp(30px,5vw,46px);line-height:1.05;margin:0 0 6px}
+header p{margin:0;color:var(--sky);max-width:70ch}
+main{padding:16px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));align-items:end}
+label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+input,select,button{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 12px}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--sky);outline-offset:1px}
+button{cursor:pointer;background:var(--sea);color:#fff;border-color:var(--sea);font-weight:600}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line);font-weight:400}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>input{flex:1}
+details summary{cursor:pointer;color:var(--mute);font-size:14px}
+details .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-top:12px}
+small,.mute{color:var(--mute);font-size:14px}
+#status{min-height:1.5em}
+#status.err{color:var(--storm);font-weight:600}
+#out{display:none;gap:16px}
+#out.on{display:grid}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.kpi b{display:block;font-size:28px;font-weight:800;line-height:1.1}
+.kpi span{font-size:14px;color:var(--mute)}
+.top{display:grid;gap:16px;grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}}
+#map{height:100%;min-height:460px;flex:1;border-radius:12px;overflow:hidden}
+.alerts{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.alerts li{padding:10px 12px;border-radius:10px;background:light-dark(#fff0f4,#3a1626);border-left:4px solid var(--accent)}
+.alerts li.ok{background:light-dark(#eef8ff,#132c47);border-left-color:var(--sky)}
+.slider{display:grid;gap:6px}
+input[type=range]{padding:0;accent-color:var(--accent)}
+#chart{width:100%;height:240px;display:block}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.stop td{color:var(--mute);font-style:italic;background:light-dark(#f7f9fc,#0f1f33)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--accent);color:#fff;margin:1px 2px 1px 0}
+.conf-Alta{color:#1f9d55}.conf-Media{color:#d18a00}.conf-Baja{color:var(--storm)}
+.best{display:flex;gap:8px;flex-wrap:wrap}
+.best button{font-weight:400}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin-top:8px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="in">
+  <h1>El tiempo que te encontrarás en la carretera</h1>
+  <p>Indica salida, destino y hora. La app calcula dónde estarás en cada momento del viaje y te da la previsión de ese punto a esa hora.</p>
+</div></header>
+
+<main>
+<section class="card">
+  <form id="f">
+    <label>Origen
+      <div class="row"><input id="orig" required placeholder="Madrid" autocomplete="off"><button type="button" class="ghost" id="geo" title="Usar mi ubicación">Aquí</button></div>
+    </label>
+    <label>Destino<input id="dest" required placeholder="Santander" autocomplete="off"></label>
+    <label>Hora de salida<input id="dep" type="datetime-local" required></label>
+    <button id="go" type="submit">Calcular viaje</button>
+  </form>
+  <details style="margin-top:14px">
+    <summary>Opciones: ruta, modelo meteorológico y paradas</summary>
+    <div class="grid">
+      <label>Clave API de Google Maps (Routes API + Maps JavaScript API)
+        <input id="gkey" type="password" placeholder="AIza..." autocomplete="off">
+      </label>
+      <label>Proveedor de ruta
+        <select id="prov">
+          <option value="google">Google Maps (con tráfico previsto)</option>
+          <option value="osrm">OpenStreetMap / OSRM (sin clave)</option>
+        </select>
+      </label>
+      <label>Modelo meteorológico
+        <select id="model">
+          <option value="best_match">Automático: el mejor modelo regional en cada punto (recomendado)</option>
+          <option value="meteofrance_seamless">Météo-France AROME/ARPEGE (Francia, península ibérica)</option>
+          <option value="icon_seamless">DWD ICON-D2/EU (Europa central)</option>
+          <option value="ecmwf_ifs025">ECMWF IFS (global, referencia a medio plazo)</option>
+          <option value="ukmo_seamless">UK Met Office (Reino Unido)</option>
+          <option value="knmi_seamless">KNMI HARMONIE (Benelux)</option>
+          <option value="dmi_seamless">DMI HARMONIE (Escandinavia)</option>
+          <option value="metno_seamless">MET Norway (países nórdicos)</option>
+          <option value="italia_meteo_arpae_icon_2i">ItaliaMeteo ICON-2I (Italia)</option>
+          <option value="meteoswiss_icon_seamless">MeteoSwiss ICON-CH (Alpes)</option>
+          <option value="gfs_seamless">NOAA GFS + HRRR (EE. UU.)</option>
+          <option value="gem_seamless">GEM (Canadá)</option>
+        </select>
+      </label>
+      <label>Una fila cada
+        <select id="every"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">60 min</option></select>
+      </label>
+      <label>Parada de descanso cada
+        <select id="stopEvery"><option value="0">Sin paradas</option><option value="120" selected>2 h</option><option value="150">2 h 30</option><option value="180">3 h</option></select>
+      </label>
+      <label>Duración de cada parada
+        <select id="stopLen"><option value="15">15 min</option><option value="20" selected>20 min</option><option value="30">30 min</option><option value="45">45 min</option></select>
+      </label>
+    </div>
+    <p class="mute">La clave se guarda solo en este navegador. Sin clave se usa OSRM (rutas de OpenStreetMap, sin tráfico). La previsión viene de Open-Meteo, que sirve los modelos de los servicios meteorológicos nacionales; además se consultan otros tres modelos globales para estimar la fiabilidad.</p>
+  </details>
+  <p id="status" aria-live="polite"></p>
+</section>
+
+<section id="out">
+  <div class="card kpis" id="kpis"></div>
+  <div class="top">
+    <div class="card" style="display:flex;flex-direction:column"><div id="map"></div>
+      <div class="legend" id="legend"></div></div>
+    <div class="card" style="display:grid;gap:14px;align-content:start">
+      <div class="slider">
+        <label for="shift">Mover la hora de salida: <b id="shiftLbl">tal como está</b></label>
+        <input id="shift" type="range" min="-12" max="12" step="0.5" value="0">
+        <small>El tiempo se recalcula al momento con la misma ruta y duración.</small>
+      </div>
+      <div><button type="button" class="ghost" id="bestBtn">Buscar la mejor hora de salida (±12 h)</button>
+        <div class="best" id="best" style="margin-top:8px"></div></div>
+      <h3 style="margin:0">Avisos</h3>
+      <ul class="alerts" id="alerts"></ul>
+    </div>
+  </div>
+  <div class="card"><h3 style="margin:0 0 8px">Temperatura y precipitación durante el viaje</h3><svg id="chart"></svg></div>
+  <div class="card"><h3 style="margin:0 0 8px">Paso a paso</h3>
+    <div class="scroll"><table id="tbl"></table></div>
+    <p class="mute">Fiabilidad: grado de acuerdo entre el modelo elegido, ECMWF, ICON y GFS en lluvia y temperatura para ese punto y hora.</p>
+  </div>
+</section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const VARS = ['temperature_2m','apparent_temperature','precipitation','precipitation_probability','snowfall','weather_code','cloud_cover','visibility','wind_speed_10m','wind_gusts_10m','is_day'];
+const CHECK_MODELS = ['ecmwf_ifs025','icon_seamless','gfs_seamless'];
+const S = {route:null, wx:null, models:[], dep:null, map:null, mapKind:null, layers:[], window:null, origCoords:null};
+
+/* ---------- utilidades ---------- */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2,'0');
+const fmtT = ms => { const d = new Date(ms); return pad(d.getHours())+':'+pad(d.getMinutes()); };
+const fmtDT = ms => { const d = new Date(ms); return d.toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'short'})+' '+fmtT(ms); };
+const fmtDur = s => { const h = Math.floor(s/3600), m = Math.round((s%3600)/60); return h ? `${h} h ${pad(m)} min` : `${m} min`; };
+const toLocalInput = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const status = (t, err) => { $('status').textContent = t; $('status').className = err ? 'err' : ''; };
+function hav(a, b){ const R=6371000, r=Math.PI/180, dLa=(b[0]-a[0])*r, dLo=(b[1]-a[1])*r;
+  const x=Math.sin(dLa/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLo/2)**2; return 2*R*Math.asin(Math.sqrt(x)); }
+function decodePolyline(str){ let i=0,lat=0,lng=0,out=[];
+  while(i<str.length){ let b,s=0,r=0; do{b=str.charCodeAt(i++)-63;r|=(b&31)<<s;s+=5;}while(b>=32); lat+=(r&1)?~(r>>1):(r>>1);
+    s=0;r=0; do{b=str.charCodeAt(i++)-63;r|=(b&31)<<s;s+=5;}while(b>=32); lng+=(r&1)?~(r>>1):(r>>1); out.push([lat/1e5,lng/1e5]); }
+  return out; }
+const store = { get(k){ try{return localStorage.getItem(k)}catch(e){return null} }, set(k,v){ try{localStorage.setItem(k,v)}catch(e){} } };
+
+async function net(name, url, opts){
+  try{ return await fetch(url, opts); }
+  catch(e){
+    const local = location.protocol==='file:';
+    throw new Error(`No se pudo conectar con ${name}.` + (local
+      ? ' Estás abriendo la app como archivo local y el navegador (sobre todo Safari) bloquea así las conexiones: ábrela desde una dirección web (https://…).'
+      : ' Revisa tu conexión o prueba de nuevo en unos minutos.'));
+  }
+}
+if(location.protocol==='file:') addEventListener('DOMContentLoaded',()=>status('Aviso: abierta como archivo local. Si falla al calcular, ábrela desde una dirección web (https://…).'));
+
+/* ---------- códigos WMO ---------- */
+function wmo(c){
+  if(c==null) return {t:'Sin datos',k:'cloud',i:'·'};
+  if(c===0) return {t:'Despejado',k:'sun',i:'☀️'};
+  if(c<=2) return {t:'Poco nuboso',k:'sun',i:'🌤️'};
+  if(c===3) return {t:'Cubierto',k:'cloud',i:'☁️'};
+  if(c===45||c===48) return {t:'Niebla',k:'fog',i:'🌫️'};
+  if(c>=51&&c<=55) return {t:'Llovizna',k:'rain',i:'🌦️'};
+  if(c===56||c===57) return {t:'Llovizna helada',k:'snow',i:'🧊'};
+  if(c===61) return {t:'Lluvia débil',k:'rain',i:'🌧️'};
+  if(c===63) return {t:'Lluvia',k:'rain',i:'🌧️'};
+  if(c===65) return {t:'Lluvia fuerte',k:'rain',i:'🌧️'};
+  if(c===66||c===67) return {t:'Lluvia helada',k:'snow',i:'🧊'};
+  if(c>=71&&c<=77) return {t:'Nieve',k:'snow',i:'🌨️'};
+  if(c>=80&&c<=82) return {t:'Chubascos',k:'rain',i:'🌦️'};
+  if(c===85||c===86) return {t:'Chubascos de nieve',k:'snow',i:'🌨️'};
+  if(c>=95) return {t:'Tormenta',k:'storm',i:'⛈️'};
+  return {t:'Variable',k:'cloud',i:'🌥️'};
+}
+const KCOL = {sun:'var(--sun)',cloud:'var(--cloud)',rain:'var(--rain)',snow:'var(--snow)',fog:'var(--fog)',storm:'var(--storm)'};
+const KHEX = {sun:'#f2b705',cloud:'#9aa9bb',rain:'#2f80ed',snow:'#8e7cf0',fog:'#8a97a8',storm:'#e0443e'};
+const KNAME = {sun:'Sol',cloud:'Nubes',rain:'Lluvia',snow:'Nieve / hielo',fog:'Niebla',storm:'Tormenta'};
+
+/* ---------- geocodificación y rutas ---------- */
+function parseLatLng(s){ const m = String(s).match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/); return m ? [+m[1], +m[2]] : null; }
+
+async function geocodeOSM(q){
+  const ll = parseLatLng(q); if(ll) return ll;
+  const r = await net('el buscador de lugares (OpenStreetMap)','https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=es&q='+encodeURIComponent(q));
+  if(!r.ok) throw new Error('No se pudo buscar "'+q+'"');
+  const j = await r.json(); if(!j.length) throw new Error('No encuentro "'+q+'"');
+  return [+j[0].lat, +j[0].lon];
+}
+
+// Devuelve {pts:[[lat,lng]], t:[segundos acumulados], d:[metros acumulados], dist, dur, label}
+function buildRoute(steps, totalDur, label){
+  const pts=[], t=[], d=[]; let cd=0, ct=0;
+  const staticSum = steps.reduce((a,s)=>a+s.dur,0) || 1, k = totalDur ? totalDur/staticSum : 1;
+  for(const s of steps){
+    const c = s.coords; if(!c.length) continue;
+    const segs=[]; let len=0;
+    for(let i=1;i<c.length;i++){ const l=hav(c[i-1],c[i]); segs.push(l); len+=l; }
+    if(!pts.length){ pts.push(c[0]); t.push(0); d.push(0); }
+    for(let i=1;i<c.length;i++){
+      cd += segs[i-1]; ct += len ? s.dur*k*segs[i-1]/len : 0;
+      pts.push(c[i]); t.push(ct); d.push(cd);
+    }
+    if(len===0) ct += s.dur*k;
+  }
+  return {pts, t, d, dist:cd, dur:ct, label};
+}
+
+async function routeOSRM(o, dst){
+  const a = S.origCoords && o.startsWith('Mi ubicación') ? S.origCoords : await geocodeOSM(o);
+  const b = await geocodeOSM(dst);
+  const r = await net('el servidor de rutas OSRM',`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=false&steps=true&geometries=geojson`);
+  const j = await r.json();
+  if(j.code!=='Ok') throw new Error('OSRM no encontró ruta: '+(j.message||j.code));
+  const rt = j.routes[0];
+  const steps = rt.legs.flatMap(l => l.steps.map(s => ({dur:s.duration, coords:s.geometry.coordinates.map(c=>[c[1],c[0]])})));
+  return buildRoute(steps, rt.duration, 'OpenStreetMap (OSRM), sin tráfico');
+}
+
+async function routeGoogle(o, dst, depMs, key){
+  const wp = s => { const ll = (S.origCoords && s.startsWith('Mi ubicación')) ? S.origCoords : parseLatLng(s);
+    return ll ? {location:{latLng:{latitude:ll[0],longitude:ll[1]}}} : {address:s}; };
+  const body = {origin:wp(o), destination:wp(dst), travelMode:'DRIVE', languageCode:'es', units:'METRIC'};
+  const future = depMs > Date.now()+60000;
+  body.routingPreference = 'TRAFFIC_AWARE_OPTIMAL';
+  if(future) body.departureTime = new Date(depMs).toISOString();
+  const r = await net('Google Routes','https://routes.googleapis.com/directions/v2:computeRoutes', {method:'POST',
+    headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,
+      'X-Goog-FieldMask':'routes.duration,routes.staticDuration,routes.distanceMeters,routes.description,routes.legs.duration,routes.legs.steps.staticDuration,routes.legs.steps.polyline.encodedPolyline'},
+    body:JSON.stringify(body)});
+  const j = await r.json();
+  if(!r.ok) throw new Error('Google Routes: '+(j.error?.message||r.status));
+  if(!j.routes?.length) throw new Error('Google no encontró ruta entre esos puntos');
+  const rt = j.routes[0], sec = v => parseFloat(v)||0;
+  const steps = rt.legs.flatMap(l => (l.steps||[]).map(s => ({dur:sec(s.staticDuration), coords:decodePolyline(s.polyline?.encodedPolyline||'')})));
+  return buildRoute(steps, sec(rt.duration), 'Google Maps'+(rt.description?' vía '+rt.description:'')+(future?', con tráfico previsto':''));
+}
+
+/* ---------- meteorología (Open-Meteo) ---------- */
+function weatherLocations(route){
+  const spacing = Math.max(5000, route.dist/90), locs=[]; let next=0;
+  for(let i=0;i<route.pts.length;i++){
+    if(route.d[i]>=next){ locs.push({i, d:route.d[i], ll:route.pts[i]}); next = route.d[i]+spacing; }
+  }
+  const last = route.pts.length-1;
+  if(locs[locs.length-1].i!==last) locs.push({i:last, d:route.d[last], ll:route.pts[last]});
+  return locs;
+}
+
+async function fetchWeather(route, fromMs, toMs, model){
+  const locs = weatherLocations(route);
+  const models = [model, ...CHECK_MODELS.filter(m=>m!==model)];
+  const iso = ms => new Date(ms).toISOString().slice(0,13)+':00';
+  const now = Date.now(), maxT = now + 15.5*86400000;
+  const from = Math.max(fromMs, now - 3*3600000), to = Math.min(toMs, maxT);
+  if(from >= to) throw new Error('La previsión solo llega a unos 16 días vista.');
+  const q = new URLSearchParams({
+    latitude: locs.map(l=>l.ll[0].toFixed(4)).join(','), longitude: locs.map(l=>l.ll[1].toFixed(4)).join(','),
+    hourly: VARS.join(','), models: models.join(','), timezone:'GMT', timeformat:'unixtime',
+    start_hour: iso(from - 3600000), end_hour: iso(to + 3600000), wind_speed_unit:'kmh'});
+  const r = await net('Open-Meteo (previsión)','https://api.open-meteo.com/v1/forecast?'+q);
+  const j = await r.json();
+  if(!r.ok || j.error) throw new Error('Open-Meteo: '+(j.reason||r.status));
+  const arr = Array.isArray(j) ? j : [j];
+  locs.forEach((l,k) => { l.time = arr[k].hourly.time.map(x=>x*1000); l.h = arr[k].hourly; l.elev = arr[k].elevation; });
+  S.models = models; S.window = [from, to];
+  return locs;
+}
+
+function series(loc, v, m){ return loc.h[v+'_'+m] || (m===S.models[0] ? loc.h[v] : null); }
+
+function valueAt(loc, v, m, ms){
+  const arr = series(loc, v, m); if(!arr) return null;
+  const T = loc.time; if(ms<=T[0]) return arr[0]; if(ms>=T[T.length-1]) return arr[T.length-1];
+  let i = Math.floor((ms - T[0])/3600000); i = Math.max(0, Math.min(T.length-2, i));
+  const f = (ms - T[i])/(T[i+1]-T[i]), a = arr[i], b = arr[i+1];
+  if(v==='weather_code' || v==='is_day') return f<0.5 ? a : b;
+  if(v==='precipitation' || v==='snowfall') return b;           // acumulado de la hora que termina en T[i+1]
+  if(a==null) return b; if(b==null) return a;
+  return a + (b-a)*f;
+}
+
+/* ---------- simulación del viaje ---------- */
+function posAt(route, t){
+  const T = route.t; let lo=0, hi=T.length-1;
+  if(t>=T[hi]) return {ll:route.pts[hi], d:route.d[hi], i:hi};
+  while(hi-lo>1){ const m=(lo+hi)>>1; if(T[m]<=t) lo=m; else hi=m; }
+  const f = T[hi]>T[lo] ? (t-T[lo])/(T[hi]-T[lo]) : 0, a=route.pts[lo], b=route.pts[hi];
+  return {ll:[a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f], d:route.d[lo]+(route.d[hi]-route.d[lo])*f, i:lo};
+}
+function nearestLoc(locs, d){ let best=locs[0]; for(const l of locs) if(Math.abs(l.d-d)<Math.abs(best.d-d)) best=l; return best; }
+
+function simulate(depMs){
+  const route = S.route, locs = S.wx, every = +$('every').value*60, stopEvery = +$('stopEvery').value*60, stopLen = +$('stopLen').value*60;
+  const rows = []; const m0 = S.models[0];
+  const drive = []; for(let t=0; t<route.dur; t+=every) drive.push(t); drive.push(route.dur);
+  if(stopEvery) for(let t=stopEvery; t<route.dur-600; t+=stopEvery) drive.push(t);
+  const maxStops = stopEvery ? Math.max(0, Math.ceil((route.dur-600)/stopEvery)-1) : 0;
+  const uniq = [...new Set(drive.map(x=>Math.round(x)))].sort((a,b)=>a-b);
+  for(const t of uniq){
+    const nStops = (stopEvery && t>0) ? Math.min(Math.floor((t-1)/stopEvery), maxStops) : 0;
+    const isStop = stopEvery && t>0 && t%stopEvery===0 && t<route.dur-600;
+    const clock = depMs + (t + Math.max(0,nStops)*stopLen)*1000;
+    const p = posAt(route, t), L = nearestLoc(locs, p.d);
+    const pt = clock + (isStop ? stopLen*500 : 0); // en una parada, el tiempo a mitad de la parada
+    const w = {}; for(const v of VARS) w[v] = valueAt(L, v, m0, pt);
+    // fiabilidad: acuerdo entre modelos
+    const pr = S.models.map(m=>valueAt(L,'precipitation',m,pt)).filter(x=>x!=null);
+    const tp = S.models.map(m=>valueAt(L,'temperature_2m',m,pt)).filter(x=>x!=null);
+    const wet = pr.filter(x=>x>=0.2).length, agreeP = pr.length ? Math.max(wet, pr.length-wet)/pr.length : 1;
+    const spread = tp.length>1 ? Math.max(...tp)-Math.min(...tp) : 0;
+    const conf = (agreeP>=0.99 && spread<=3) ? 'Alta' : (agreeP>=0.74 && spread<=5) ? 'Media' : 'Baja';
+    rows.push({t, clock, ll:p.ll, d:p.d, i:p.i, elev:L.elev, w, conf, isStop, alerts:alertsFor(w)});
+  }
+  return rows;
+}
+
+function alertsFor(w){
+  const a = [], c = w.weather_code, T = w.temperature_2m;
+  if(c>=95) a.push('Tormenta');
+  if((w.snowfall||0)>0 || (c>=71&&c<=77) || c===85 || c===86) a.push('Nieve');
+  if(c===56||c===57||c===66||c===67 || (T!=null && T<=2 && (w.precipitation||0)>0 && !a.includes('Nieve'))) a.push('Riesgo de hielo');
+  else if(T!=null && T<=1) a.push('Heladas');
+  if((w.visibility!=null && w.visibility<1000) || c===45 || c===48) a.push('Niebla');
+  if((w.precipitation||0)>=4) a.push('Lluvia fuerte');
+  if((w.wind_gusts_10m||0)>=80) a.push('Rachas muy fuertes'); else if((w.wind_gusts_10m||0)>=60) a.push('Rachas fuertes');
+  return a;
+}
+const PEN = {'Tormenta':6,'Nieve':8,'Riesgo de hielo':8,'Heladas':3,'Niebla':4,'Lluvia fuerte':4,'Rachas muy fuertes':6,'Rachas fuertes':2};
+function score(rows){ return rows.reduce((s,r)=> s + r.alerts.reduce((x,a)=>x+(PEN[a]||0),0) + Math.min(3,(r.w.precipitation||0)) + (r.w.is_day===0?0.5:0), 0) / rows.length; }
+
+/* ---------- mapa ---------- */
+let gmapsLoading = null;
+function loadGoogleMaps(key){
+  if(window.google?.maps) return Promise.resolve();
+  if(gmapsLoading) return gmapsLoading;
+  gmapsLoading = new Promise((res, rej) => {
+    window.__gmCb = res; const s = document.createElement('script');
+    s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=weekly&callback=__gmCb`;
+    s.onerror = () => rej(new Error('No se pudo cargar Google Maps')); document.head.appendChild(s);
+  });
+  return gmapsLoading;
+}
+async function ensureMap(kind){
+  if(S.map && S.mapKind===kind) return;
+  $('map').innerHTML=''; S.map=null; S.layers=[];
+  if(kind==='google'){
+    await loadGoogleMaps($('gkey').value.trim());
+    S.map = new google.maps.Map($('map'), {center:{lat:40,lng:-3.7}, zoom:6, mapTypeControl:false, streetViewControl:false});
+  } else {
+    S.map = L.map($('map')).setView([40,-3.7], 6);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18, attribution:'© OpenStreetMap'}).addTo(S.map);
+  }
+  S.mapKind = kind;
+}
+function clearLayers(){ for(const l of S.layers){ if(S.mapKind==='google') l.setMap(null); else l.remove(); } S.layers=[]; }
+function drawMap(rows, fit){
+  clearLayers(); const route = S.route, G = S.mapKind==='google';
+  for(let k=0;k<rows.length-1;k++){
+    const a = rows[k].i, b = Math.min(route.pts.length-1, rows[k+1].i+1);
+    const path = route.pts.slice(a, b+1), col = KHEX[wmo(rows[k].w.weather_code).k];
+    if(path.length<2) continue;
+    if(G) S.layers.push(new google.maps.Polyline({map:S.map, path:path.map(p=>({lat:p[0],lng:p[1]})), strokeColor:col, strokeWeight:6, strokeOpacity:.95}));
+    else S.layers.push(L.polyline(path, {color:col, weight:6, opacity:.95}).addTo(S.map));
+  }
+  for(const r of rows){
+    const wx = wmo(r.w.weather_code);
+    const html = `<b>${fmtT(r.clock)}</b> · km ${Math.round(r.d/1000)}<br>${wx.i} ${esc(wx.t)}, ${Math.round(r.w.temperature_2m)} °C<br>Lluvia ${(r.w.precipitation||0).toFixed(1)} mm/h · rachas ${Math.round(r.w.wind_gusts_10m||0)} km/h${r.alerts.length?'<br><b>'+esc(r.alerts.join(', '))+'</b>':''}`;
+    if(G){ const mk = new google.maps.Marker({map:S.map, position:{lat:r.ll[0],lng:r.ll[1]}, title:fmtT(r.clock),
+        icon:{path:google.maps.SymbolPath.CIRCLE, scale:r.alerts.length?7:5, fillColor:r.alerts.length?'#ff5c8a':'#fff', fillOpacity:1, strokeColor:'#0a2540', strokeWeight:2}});
+      const iw = new google.maps.InfoWindow({content:html}); mk.addListener('click',()=>iw.open({map:S.map, anchor:mk})); S.layers.push(mk);
+    } else S.layers.push(L.circleMarker(r.ll, {radius:r.alerts.length?8:5, color:'#0a2540', weight:2, fillColor:r.alerts.length?'#ff5c8a':'#fff', fillOpacity:1}).bindPopup(html).addTo(S.map));
+  }
+  if(fit){
+    if(G){ const b = new google.maps.LatLngBounds(); route.pts.forEach(p=>b.extend({lat:p[0],lng:p[1]})); S.map.fitBounds(b); }
+    else S.map.fitBounds(L.latLngBounds(route.pts), {padding:[20,20]});
+  }
+  $('legend').innerHTML = Object.keys(KNAME).map(k=>`<span><i class="dot" style="background:${KCOL[k]}"></i>${KNAME[k]}</span>`).join('') + '<span><i class="dot" style="background:var(--accent)"></i>Punto con aviso</span>';
+}
+
+/* ---------- gráfico ---------- */
+function drawChart(rows){
+  const svg = $('chart'), W = svg.clientWidth || 600, H = 240, pl=40, pr=40, pt=14, pb=28;
+  const t0 = rows[0].clock, t1 = rows[rows.length-1].clock || t0+1;
+  const X = ms => pl + (W-pl-pr)*(ms-t0)/Math.max(1,t1-t0);
+  const temps = rows.map(r=>r.w.temperature_2m).filter(x=>x!=null);
+  let tmin = Math.floor(Math.min(...temps)-1), tmax = Math.ceil(Math.max(...temps)+1); if(tmax-tmin<6){ tmax+=3; tmin-=3; }
+  const Y = v => pt + (H-pt-pb)*(tmax-v)/(tmax-tmin);
+  const pmax = Math.max(2, ...rows.map(r=>r.w.precipitation||0));
+  const P = v => (H-pt-pb)*v/pmax;
+  const bw = Math.max(4, (W-pl-pr)/rows.length*0.6);
+  let s = '';
+  for(let g=0; g<=4; g++){ const v = tmin + (tmax-tmin)*g/4, y = Y(v);
+    s += `<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="currentColor" stroke-opacity=".12"/><text x="${pl-6}" y="${y+4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".7">${Math.round(v)}°</text>`;
+    s += `<text x="${W-pr+6}" y="${y+4}" font-size="12" fill="#2f80ed">${(pmax*g/4).toFixed(1)}</text>`; }
+  if(tmin<0 && tmax>0) s += `<line x1="${pl}" x2="${W-pr}" y1="${Y(0)}" y2="${Y(0)}" stroke="#8e7cf0" stroke-dasharray="4 4"/>`;
+  for(const r of rows){ const p = r.w.precipitation||0; if(p>0) s += `<rect x="${X(r.clock)-bw/2}" y="${H-pb-P(p)}" width="${bw}" height="${P(p)}" fill="#2f80ed" opacity=".55" rx="2"/>`; }
+  s += `<polyline fill="none" stroke="#ff5c8a" stroke-width="3" points="${rows.filter(r=>r.w.temperature_2m!=null).map(r=>X(r.clock)+','+Y(r.w.temperature_2m)).join(' ')}"/>`;
+  const nLab = Math.max(2, Math.floor((W-pl-pr)/70)), stepL = Math.ceil(rows.length/nLab);
+  rows.forEach((r,k)=>{ if(k%stepL===0 || k===rows.length-1) s += `<text x="${X(r.clock)}" y="${H-8}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7">${fmtT(r.clock)}</text>`; });
+  s += `<text x="${pl}" y="12" font-size="12" fill="#ff5c8a">Temperatura (°C)</text><text x="${W-pr}" y="12" font-size="12" fill="#2f80ed" text-anchor="end">Precipitación (mm/h)</text>`;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = s;
+}
+
+/* ---------- render ---------- */
+function render(fit){
+  const shift = +$('shift').value, dep = S.dep + shift*3600000;
+  $('shiftLbl').textContent = shift ? `${shift>0?'+':''}${shift} h → salida ${fmtDT(dep)}` : `tal como está (${fmtDT(dep)})`;
+  const need = [dep, dep + (S.route.dur + 4*3600)*1000];
+  if(need[0] < S.window[0]-3600000 || need[1] > S.window[1]+3600000){ refetch(); return; }
+  const rows = simulate(dep); S.rows = rows;
+  const temps = rows.map(r=>r.w.temperature_2m).filter(x=>x!=null);
+  const wetKm = rows.reduce((s,r,k)=> s + ((r.w.precipitation||0)>=0.2 && k<rows.length-1 ? rows[k+1].d - r.d : 0), 0)/1000;
+  const arr = rows[rows.length-1].clock, cnt = {};
+  rows.forEach(r=>r.alerts.forEach(a=>cnt[a]=(cnt[a]||0)+1));
+  const confLow = rows.filter(r=>r.conf==='Baja').length;
+  $('kpis').innerHTML = [
+    [fmtT(arr), 'Llegada · '+new Date(arr).toLocaleDateString('es-ES',{weekday:'long'})],
+    [Math.round(S.route.dist/1000)+' km', fmtDur((arr-dep)/1000)+' con paradas'],
+    [`${Math.round(Math.min(...temps))}° / ${Math.round(Math.max(...temps))}°`, 'Mínima / máxima en ruta'],
+    [Math.round(wetKm)+' km', 'Con lluvia o nieve'],
+    [Math.max(...rows.map(r=>Math.round(r.w.wind_gusts_10m||0)))+' km/h', 'Racha máxima'],
+  ].map(([b,s])=>`<div class="kpi"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+  const al = Object.entries(cnt).map(([a,n])=>{ const r = rows.find(x=>x.alerts.includes(a));
+    return `<li><b>${esc(a)}</b> desde las ${fmtT(r.clock)}, hacia el km ${Math.round(r.d/1000)} (${n} ${n>1?'tramos':'tramo'})</li>`; });
+  if(confLow) al.push(`<li>Los modelos no se ponen de acuerdo en ${confLow} de ${rows.length} puntos: vuelve a consultar más cerca de la salida.</li>`);
+  if(!al.length) al.push('<li class="ok">Sin avisos relevantes en todo el recorrido.</li>');
+  al.push(`<li class="ok"><small>Ruta: ${esc(S.route.label)}. Modelo: ${esc($('model').selectedOptions[0].textContent)}.</small></li>`);
+  $('alerts').innerHTML = al.join('');
+  const head = '<tr><th>Hora</th><th>Km</th><th>Altitud</th><th>Cielo</th><th>Temp.</th><th>Sensación</th><th>Lluvia</th><th>Prob.</th><th>Viento / rachas</th><th>Visib.</th><th>Fiabilidad</th><th>Avisos</th></tr>';
+  $('tbl').innerHTML = head + rows.map(r=>{ const wx = wmo(r.w.weather_code), w = r.w, n = v => v==null ? '–' : Math.round(v);
+    return `<tr class="${r.isStop?'stop':''}"><td>${fmtT(r.clock)}${r.isStop?' · parada':''}</td><td class="num">${Math.round(r.d/1000)}</td><td class="num">${n(r.elev)} m</td>
+      <td><i class="dot" style="background:${KCOL[wx.k]}"></i>${wx.i} ${esc(wx.t)}</td><td class="num">${n(w.temperature_2m)}°</td><td class="num">${n(w.apparent_temperature)}°</td>
+      <td class="num">${(w.precipitation||0).toFixed(1)} mm</td><td class="num">${n(w.precipitation_probability)}%</td>
+      <td class="num">${n(w.wind_speed_10m)} / ${n(w.wind_gusts_10m)} km/h</td><td class="num">${w.visibility==null?'–':w.visibility>=10000?'>10 km':(w.visibility/1000).toFixed(1)+' km'}</td>
+      <td class="conf-${r.conf}">${r.conf}</td><td>${r.alerts.map(a=>`<span class="tag">${esc(a)}</span>`).join('')}</td></tr>`; }).join('');
+  drawMap(rows, fit); drawChart(rows);
+}
+
+let refetching = false;
+async function refetch(){
+  if(refetching) return; refetching = true;
+  try{
+    status('Descargando previsión para la nueva franja…');
+    S.wx = await fetchWeather(S.route, S.dep - 13*3600000, S.dep + (13*3600 + S.route.dur*1.5 + 4*3600)*1000, $('model').value);
+    status(''); refetching = false; render(false);
+  }catch(e){ refetching = false; status(e.message, true); }
+}
+
+/* ---------- acciones ---------- */
+$('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const o = $('orig').value.trim(), d = $('dest').value.trim(), dep = new Date($('dep').value).getTime();
+  if(!o || !d || isNaN(dep)) return status('Rellena origen, destino y hora.', true);
+  const key = $('gkey').value.trim(); let prov = $('prov').value;
+  if(prov==='google' && !key){ prov='osrm'; }
+  store.set('mr_key', key); store.set('mr_orig', o); store.set('mr_dest', d);
+  $('go').disabled = true;
+  try{
+    status(prov==='google' ? 'Calculando la ruta con Google Maps…' : 'Calculando la ruta con OpenStreetMap…');
+    S.route = prov==='google' ? await routeGoogle(o, d, dep, key) : await routeOSRM(o, d);
+    if(S.route.pts.length<2) throw new Error('La ruta llegó vacía.');
+    status(`Ruta de ${Math.round(S.route.dist/1000)} km. Descargando previsión de varios modelos…`);
+    S.dep = dep; $('shift').value = 0; $('best').innerHTML='';
+    S.wx = await fetchWeather(S.route, dep - 13*3600000, dep + (13*3600 + S.route.dur*1.5 + 4*3600)*1000, $('model').value);
+    $('out').classList.add('on');
+    await ensureMap(prov==='google' ? 'google' : 'leaflet');
+    if(S.mapKind==='leaflet') S.map.invalidateSize();
+    render(true);
+    status(prov==='osrm' && $('prov').value==='google' ? 'Sin clave de Google: ruta calculada con OpenStreetMap (sin tráfico).' : '');
+  }catch(err){ status(err.message || String(err), true); console.error(err); }
+  finally{ $('go').disabled = false; }
+});
+
+$('shift').addEventListener('input', () => S.route && render(false));
+for(const id of ['every','stopEvery','stopLen']) $(id).addEventListener('change', () => S.route && render(false));
+$('model').addEventListener('change', () => S.route && refetch());
+$('bestBtn').addEventListener('click', () => {
+  if(!S.route) return;
+  const res = [];
+  for(let h=-12; h<=12; h+=0.5){
+    const dep = S.dep + h*3600000;
+    if(dep < Date.now()-600000) continue;
+    if(dep < S.window[0]-3600000 || dep + (S.route.dur+4*3600)*1000 > S.window[1]+3600000) continue;
+    const rows = simulate(dep); res.push({h, dep, s:score(rows), n:rows.reduce((x,r)=>x+r.alerts.length,0)});
+  }
+  if(!res.length){ $('best').textContent = 'No hay franjas con previsión disponible.'; return; }
+  res.sort((a,b)=>a.s-b.s);
+  const pick = []; for(const r of res){ if(pick.every(p=>Math.abs(p.h-r.h)>=2)) pick.push(r); if(pick.length===3) break; }
+  $('best').innerHTML = pick.map((p,k)=>`<button type="button" class="ghost" data-h="${p.h}">${k===0?'Mejor: ':''}${fmtDT(p.dep)} · ${p.n?p.n+' avisos':'sin avisos'}</button>`).join('');
+});
+$('best').addEventListener('click', e => { const b = e.target.closest('button[data-h]'); if(b){ $('shift').value = b.dataset.h; render(false); } });
+$('geo').addEventListener('click', () => {
+  if(!navigator.geolocation) return status('Tu navegador no da la ubicación.', true);
+  status('Obteniendo tu ubicación…');
+  navigator.geolocation.getCurrentPosition(p => { S.origCoords = [p.coords.latitude, p.coords.longitude];
+    $('orig').value = `Mi ubicación (${S.origCoords[0].toFixed(4)}, ${S.origCoords[1].toFixed(4)})`; status(''); },
+    () => status('No se pudo obtener la ubicación.', true), {enableHighAccuracy:true, timeout:10000});
+});
+new ResizeObserver(() => S.rows && drawChart(S.rows)).observe($('chart'));
+
+// valores iniciales
+const nextHalf = Math.ceil((Date.now()+15*60000)/1800000)*1800000;
+$('dep').value = toLocalInput(nextHalf);
+$('gkey').value = store.get('mr_key') || '';
+$('orig').value = store.get('mr_orig') || '';
+$('dest').value = store.get('mr_dest') || '';
+if(!$('gkey').value) $('prov').value = 'osrm';
+window.__MR = {S, simulate, buildRoute, decodePolyline, valueAt};
+}
+</script>
+</body>
+</html>
