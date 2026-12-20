@@ -29,7 +29,7 @@ button.ghost{background:transparent;color:var(--ink);border-color:var(--line);fo
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row>input{flex:1}
 details summary{cursor:pointer;color:var(--mute);font-size:14px}
-details .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-top:12px}
+details .grid,.stopsBox .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-top:12px}
 small,.mute{color:var(--mute);font-size:14px}
 #status{min-height:1.5em}
 #status.err{color:var(--storm);font-weight:600}
@@ -58,6 +58,13 @@ tr.stop td{color:var(--mute);font-style:italic;background:light-dark(#f7f9fc,#0f
 .conf-Alta{color:#1f9d55}.conf-Media{color:#d18a00}.conf-Baja{color:var(--storm)}
 .best{display:flex;gap:8px;flex-wrap:wrap}
 .best button{font-weight:400}
+.stopsBox{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.stopsBox h3{margin:0 0 4px;font-size:17px}
+#stopList{margin:12px 0;padding:0;list-style:none;display:grid;gap:8px}
+#stopList li{display:grid;grid-template-columns:7.5em minmax(0,1fr) auto auto;gap:8px;align-items:center}
+#stopList li b{font-weight:600}
+#stopList li .info{color:var(--mute);font-size:14px}
+@media(max-width:600px){#stopList li{grid-template-columns:minmax(0,1fr) auto auto}#stopList li b{grid-column:1/-1}}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin-top:8px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -79,7 +86,7 @@ tr.stop td{color:var(--mute);font-style:italic;background:light-dark(#f7f9fc,#0f
     <button id="go" type="submit">Calcular viaje</button>
   </form>
   <details style="margin-top:14px">
-    <summary>Opciones: ruta, modelo meteorológico y paradas</summary>
+    <summary>Opciones: ruta y modelo meteorológico</summary>
     <div class="grid">
       <label>Clave API de Google Maps (Routes API + Maps JavaScript API)
         <input id="gkey" type="password" placeholder="AIza..." autocomplete="off">
@@ -109,15 +116,30 @@ tr.stop td{color:var(--mute);font-style:italic;background:light-dark(#f7f9fc,#0f
       <label>Una fila cada
         <select id="every"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">60 min</option></select>
       </label>
-      <label>Parada de descanso cada
-        <select id="stopEvery"><option value="0">Sin paradas</option><option value="120" selected>2 h</option><option value="150">2 h 30</option><option value="180">3 h</option></select>
-      </label>
-      <label>Duración de cada parada
-        <select id="stopLen"><option value="15">15 min</option><option value="20" selected>20 min</option><option value="30">30 min</option><option value="45">45 min</option></select>
-      </label>
     </div>
     <p class="mute">La clave se guarda solo en este navegador. Sin clave se usa OSRM (rutas de OpenStreetMap, sin tráfico). La previsión viene de Open-Meteo, que sirve los modelos de los servicios meteorológicos nacionales; además se consultan otros tres modelos globales para estimar la fiabilidad.</p>
   </details>
+    <div class="stopsBox">
+      <h3>Paradas</h3>
+      <div class="grid">
+        <label>Tipo de paradas
+          <select id="stopMode">
+            <option value="none">Sin paradas</option>
+            <option value="auto" selected>Automáticas cada cierto tiempo</option>
+            <option value="custom">Elegidas por mí (direcciones)</option>
+          </select>
+        </label>
+        <label id="autoBox">Parar cada
+          <select id="stopEvery"><option value="120" selected>2 h</option><option value="150">2 h 30</option><option value="180">3 h</option><option value="210">3 h 30</option><option value="240">4 h</option></select>
+        </label>
+        <label>Duración por defecto
+          <select id="stopLen"></select>
+        </label>
+      </div>
+      <ol id="stopList"></ol>
+      <button type="button" class="ghost" id="addStop">Añadir parada</button>
+      <p class="mute" id="stopHint"></p>
+    </div>
   <p id="status" aria-live="polite"></p>
 </section>
 
@@ -215,10 +237,13 @@ async function geocodeOSM(q){
   return [+j[0].lat, +j[0].lon];
 }
 
-// Devuelve {pts:[[lat,lng]], t:[segundos acumulados], d:[metros acumulados], dist, dur, label}
-function buildRoute(steps, totalDur, label){
-  const pts=[], t=[], d=[]; let cd=0, ct=0;
-  const staticSum = steps.reduce((a,s)=>a+s.dur,0) || 1, k = totalDur ? totalDur/staticSum : 1;
+// legs: [{dur, steps:[{dur, coords}]}]. Cada tramo se escala a su duración total (con tráfico si la hay).
+// Devuelve {pts:[[lat,lng]], t:[segundos acumulados], d:[metros acumulados], dist, dur, legEnds:[{t,d,ll}], label}
+function buildRoute(legs, label){
+  const pts=[], t=[], d=[], legEnds=[]; let cd=0, ct=0;
+  legs.forEach((leg, li) => {
+  const steps = leg.steps;
+  const staticSum = steps.reduce((a,s)=>a+s.dur,0) || 1, k = leg.dur ? leg.dur/staticSum : 1;
   for(const s of steps){
     const c = s.coords; if(!c.length) continue;
     const segs=[]; let len=0;
@@ -230,24 +255,29 @@ function buildRoute(steps, totalDur, label){
     }
     if(len===0) ct += s.dur*k;
   }
-  return {pts, t, d, dist:cd, dur:ct, label};
+  if(li < legs.length-1 && pts.length){ t[t.length-1] = ct; legEnds.push({t:ct, d:cd, ll:pts[pts.length-1]}); }
+  });
+  return {pts, t, d, dist:cd, dur:ct, legEnds, label};
 }
 
-async function routeOSRM(o, dst){
+async function routeOSRM(o, dst, vias){
   const a = S.origCoords && o.startsWith('Mi ubicación') ? S.origCoords : await geocodeOSM(o);
+  const mid = []; for(const v of vias) mid.push(await geocodeOSM(v));
   const b = await geocodeOSM(dst);
-  const r = await net('el servidor de rutas OSRM',`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=false&steps=true&geometries=geojson`);
+  const coords = [a, ...mid, b].map(p=>p[1]+','+p[0]).join(';');
+  const r = await net('el servidor de rutas OSRM',`https://router.project-osrm.org/route/v1/driving/${coords}?overview=false&steps=true&geometries=geojson`);
   const j = await r.json();
   if(j.code!=='Ok') throw new Error('OSRM no encontró ruta: '+(j.message||j.code));
   const rt = j.routes[0];
-  const steps = rt.legs.flatMap(l => l.steps.map(s => ({dur:s.duration, coords:s.geometry.coordinates.map(c=>[c[1],c[0]])})));
-  return buildRoute(steps, rt.duration, 'OpenStreetMap (OSRM), sin tráfico');
+  const legs = rt.legs.map(l => ({dur:l.duration, steps:l.steps.map(s => ({dur:s.duration, coords:s.geometry.coordinates.map(c=>[c[1],c[0]])}))}));
+  return buildRoute(legs, 'OpenStreetMap (OSRM), sin datos de tráfico');
 }
 
-async function routeGoogle(o, dst, depMs, key){
+async function routeGoogle(o, dst, vias, depMs, key){
   const wp = s => { const ll = (S.origCoords && s.startsWith('Mi ubicación')) ? S.origCoords : parseLatLng(s);
     return ll ? {location:{latLng:{latitude:ll[0],longitude:ll[1]}}} : {address:s}; };
   const body = {origin:wp(o), destination:wp(dst), travelMode:'DRIVE', languageCode:'es', units:'METRIC'};
+  if(vias.length) body.intermediates = vias.map(wp);
   const future = depMs > Date.now()+60000;
   body.routingPreference = 'TRAFFIC_AWARE_OPTIMAL';
   if(future) body.departureTime = new Date(depMs).toISOString();
@@ -259,8 +289,8 @@ async function routeGoogle(o, dst, depMs, key){
   if(!r.ok) throw new Error('Google Routes: '+(j.error?.message||r.status));
   if(!j.routes?.length) throw new Error('Google no encontró ruta entre esos puntos');
   const rt = j.routes[0], sec = v => parseFloat(v)||0;
-  const steps = rt.legs.flatMap(l => (l.steps||[]).map(s => ({dur:sec(s.staticDuration), coords:decodePolyline(s.polyline?.encodedPolyline||'')})));
-  return buildRoute(steps, sec(rt.duration), 'Google Maps'+(rt.description?' vía '+rt.description:'')+(future?', con tráfico previsto':''));
+  const legs = rt.legs.map(l => ({dur:sec(l.duration), steps:(l.steps||[]).map(s => ({dur:sec(s.staticDuration), coords:decodePolyline(s.polyline?.encodedPolyline||'')}))}));
+  return buildRoute(legs, 'Google Maps'+(rt.description?' vía '+rt.description:'')+(future?', con tráfico previsto para la hora de salida':', con el tráfico de ahora (la salida ya pasó)'));
 }
 
 /* ---------- meteorología (Open-Meteo) ---------- */
@@ -315,21 +345,69 @@ function posAt(route, t){
   const f = T[hi]>T[lo] ? (t-T[lo])/(T[hi]-T[lo]) : 0, a=route.pts[lo], b=route.pts[hi];
   return {ll:[a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f], d:route.d[lo]+(route.d[hi]-route.d[lo])*f, i:lo};
 }
+/* ---------- paradas ---------- */
+const ORD = ['Primera','Segunda','Tercera','Cuarta','Quinta','Sexta','Séptima','Octava','Novena','Décima'];
+const ordName = i => (ORD[i] || (i+1)+'ª') + ' parada';
+const LENS = [5,10,15,20,25,30,45,60,90,120];
+const lenOpts = v => LENS.map(m=>`<option value="${m}"${m==v?' selected':''}>${m<60?m+' min':m%60?Math.floor(m/60)+' h '+m%60:m/60+' h'}</option>`).join('');
+S.autoLens = []; S.custom = [];
+try{ S.custom = JSON.parse(store.get('mr_stops')||'[]').filter(x=>x&&typeof x.q==='string').map(x=>({q:x.q, len:+x.len||20})); }catch(e){}
+const defLen = () => +$('stopLen').value || 20;
+const saveStops = () => { store.set('mr_stops', JSON.stringify(S.custom)); store.set('mr_mode', $('stopMode').value); store.set('mr_every', $('stopEvery').value); store.set('mr_len', $('stopLen').value); };
+
+// Paradas sobre la ruta: [{t (s de conducción), len (s), name, ll, d}]
+function getStops(route){
+  const mode = $('stopMode').value;
+  if(!route || mode==='none') return [];
+  if(mode==='auto'){
+    const every = +$('stopEvery').value*60, out = [];
+    for(let t=every, i=0; t<route.dur-600; t+=every, i++){ const p = posAt(route, t);
+      out.push({t, len:(S.autoLens[i] ?? defLen())*60, name:ordName(i), ll:p.ll, d:p.d}); }
+    return out;
+  }
+  const names = route.vias || [], filled = S.custom.filter(c=>c.q.trim());
+  return route.legEnds.map((e,i) => ({t:Math.round(e.t), len:(filled[i]?.len ?? defLen())*60, name:ordName(i)+': '+names[i], ll:e.ll, d:e.d}));
+}
+
+function renderStopList(hintOnly){
+  const mode = $('stopMode').value, list = $('stopList'), hint = $('stopHint');
+  $('autoBox').style.display = mode==='auto' ? '' : 'none';
+  $('addStop').style.display = mode==='custom' ? '' : 'none';
+  if(mode==='none'){ list.innerHTML=''; hint.textContent=''; return; }
+  if(mode==='auto'){
+    const st = S.route ? getStops(S.route) : [];
+    const dep = S.dep != null ? S.dep + (+$('shift').value)*3600000 : null;
+    let acc = 0;
+    list.innerHTML = st.map((s,i)=>{ const at = dep!=null ? dep + (s.t+acc)*1000 : null; acc += s.len;
+      return `<li><b>${esc(ordName(i))}</b><span class="info">${at?'Llegada '+fmtT(at)+' · ':''}km ${Math.round(s.d/1000)}</span>
+        <select data-auto="${i}" aria-label="Duración de la ${esc(ordName(i).toLowerCase())}">${lenOpts(s.len/60)}</select><span></span></li>`; }).join('');
+    hint.textContent = S.route ? (st.length ? 'Puedes cambiar la duración de cada parada.' : 'El viaje es más corto que el intervalo: no hay paradas.') : 'La lista de paradas aparece al calcular el viaje.';
+    return;
+  }
+  if(!S.custom.length) S.custom.push({q:'', len:defLen()});
+  if(!hintOnly) list.innerHTML = S.custom.map((c,i)=>`<li><b>${esc(ordName(i))}</b>
+      <input data-q="${i}" value="${esc(c.q)}" placeholder="${i?'Dirección o lugar':'Ej.: Estación de servicio Pina de Ebro'}" aria-label="Dirección de la ${esc(ordName(i).toLowerCase())}">
+      <select data-len="${i}" aria-label="Duración de la ${esc(ordName(i).toLowerCase())}">${lenOpts(c.len)}</select>
+      <button type="button" class="ghost" data-del="${i}" aria-label="Quitar la ${esc(ordName(i).toLowerCase())}">Quitar</button></li>`).join('');
+  const qs = S.custom.map(c=>c.q.trim()).filter(Boolean);
+  const same = S.route && JSON.stringify(S.route.vias||[]) === JSON.stringify(qs);
+  hint.textContent = 'Escribe cualquier dirección o lugar, como en Google Maps. Las paradas se hacen en este orden. ' + (S.route && !same ? 'Pulsa «Calcular viaje» para recalcular la ruta pasando por ellas.' : '');
+}
+
 function nearestLoc(locs, d){ let best=locs[0]; for(const l of locs) if(Math.abs(l.d-d)<Math.abs(best.d-d)) best=l; return best; }
 
 function simulate(depMs){
-  const route = S.route, locs = S.wx, every = +$('every').value*60, stopEvery = +$('stopEvery').value*60, stopLen = +$('stopLen').value*60;
+  const route = S.route, locs = S.wx, every = +$('every').value*60, stops = getStops(route);
   const rows = []; const m0 = S.models[0];
   const drive = []; for(let t=0; t<route.dur; t+=every) drive.push(t); drive.push(route.dur);
-  if(stopEvery) for(let t=stopEvery; t<route.dur-600; t+=stopEvery) drive.push(t);
-  const maxStops = stopEvery ? Math.max(0, Math.ceil((route.dur-600)/stopEvery)-1) : 0;
+  stops.forEach(s => drive.push(s.t));
   const uniq = [...new Set(drive.map(x=>Math.round(x)))].sort((a,b)=>a-b);
   for(const t of uniq){
-    const nStops = (stopEvery && t>0) ? Math.min(Math.floor((t-1)/stopEvery), maxStops) : 0;
-    const isStop = stopEvery && t>0 && t%stopEvery===0 && t<route.dur-600;
-    const clock = depMs + (t + Math.max(0,nStops)*stopLen)*1000;
-    const p = posAt(route, t), L = nearestLoc(locs, p.d);
-    const pt = clock + (isStop ? stopLen*500 : 0); // en una parada, el tiempo a mitad de la parada
+    const stop = stops.find(s => Math.abs(s.t - t) <= 1);
+    const before = stops.reduce((a,s) => a + (s.t < t-1 ? s.len : 0), 0);
+    const clock = depMs + (t + before)*1000;
+    const p = stop ? {ll:stop.ll, d:stop.d, i:posAt(route,t).i} : posAt(route, t), L = nearestLoc(locs, p.d);
+    const pt = clock + (stop ? stop.len*500 : 0); // en una parada, el tiempo a mitad de la parada
     const w = {}; for(const v of VARS) w[v] = valueAt(L, v, m0, pt);
     // fiabilidad: acuerdo entre modelos
     const pr = S.models.map(m=>valueAt(L,'precipitation',m,pt)).filter(x=>x!=null);
@@ -337,7 +415,7 @@ function simulate(depMs){
     const wet = pr.filter(x=>x>=0.2).length, agreeP = pr.length ? Math.max(wet, pr.length-wet)/pr.length : 1;
     const spread = tp.length>1 ? Math.max(...tp)-Math.min(...tp) : 0;
     const conf = (agreeP>=0.99 && spread<=3) ? 'Alta' : (agreeP>=0.74 && spread<=5) ? 'Media' : 'Baja';
-    rows.push({t, clock, ll:p.ll, d:p.d, i:p.i, elev:L.elev, w, conf, isStop, alerts:alertsFor(w)});
+    rows.push({t, clock, ll:p.ll, d:p.d, i:p.i, elev:L.elev, w, conf, isStop:!!stop, stop, alerts:alertsFor(w)});
   }
   return rows;
 }
@@ -392,17 +470,17 @@ function drawMap(rows, fit){
   }
   for(const r of rows){
     const wx = wmo(r.w.weather_code);
-    const html = `<b>${fmtT(r.clock)}</b> · km ${Math.round(r.d/1000)}<br>${wx.i} ${esc(wx.t)}, ${Math.round(r.w.temperature_2m)} °C<br>Lluvia ${(r.w.precipitation||0).toFixed(1)} mm/h · rachas ${Math.round(r.w.wind_gusts_10m||0)} km/h${r.alerts.length?'<br><b>'+esc(r.alerts.join(', '))+'</b>':''}`;
+    const html = `${r.isStop?'<b>'+esc(r.stop.name)+'</b><br>':''}<b>${fmtT(r.clock)}</b> · km ${Math.round(r.d/1000)}<br>${wx.i} ${esc(wx.t)}, ${Math.round(r.w.temperature_2m)} °C<br>Lluvia ${(r.w.precipitation||0).toFixed(1)} mm/h · rachas ${Math.round(r.w.wind_gusts_10m||0)} km/h${r.alerts.length?'<br><b>'+esc(r.alerts.join(', '))+'</b>':''}`;
     if(G){ const mk = new google.maps.Marker({map:S.map, position:{lat:r.ll[0],lng:r.ll[1]}, title:fmtT(r.clock),
-        icon:{path:google.maps.SymbolPath.CIRCLE, scale:r.alerts.length?7:5, fillColor:r.alerts.length?'#ff5c8a':'#fff', fillOpacity:1, strokeColor:'#0a2540', strokeWeight:2}});
+        icon:{path:google.maps.SymbolPath.CIRCLE, scale:r.alerts.length?7:5, fillColor:r.alerts.length?'#ff5c8a':r.isStop?'#0a2540':'#fff', fillOpacity:1, strokeColor:r.isStop?'#8fd3ff':'#0a2540', strokeWeight:r.isStop?3:2}});
       const iw = new google.maps.InfoWindow({content:html}); mk.addListener('click',()=>iw.open({map:S.map, anchor:mk})); S.layers.push(mk);
-    } else S.layers.push(L.circleMarker(r.ll, {radius:r.alerts.length?8:5, color:'#0a2540', weight:2, fillColor:r.alerts.length?'#ff5c8a':'#fff', fillOpacity:1}).bindPopup(html).addTo(S.map));
+    } else S.layers.push(L.circleMarker(r.ll, {radius:r.alerts.length?8:5, color:'#0a2540', weight:2, fillColor:r.alerts.length?'#ff5c8a':r.isStop?'#0a2540':'#fff', fillOpacity:1}).bindPopup(html).addTo(S.map));
   }
   if(fit){
     if(G){ const b = new google.maps.LatLngBounds(); route.pts.forEach(p=>b.extend({lat:p[0],lng:p[1]})); S.map.fitBounds(b); }
     else S.map.fitBounds(L.latLngBounds(route.pts), {padding:[20,20]});
   }
-  $('legend').innerHTML = Object.keys(KNAME).map(k=>`<span><i class="dot" style="background:${KCOL[k]}"></i>${KNAME[k]}</span>`).join('') + '<span><i class="dot" style="background:var(--accent)"></i>Punto con aviso</span>';
+  $('legend').innerHTML = Object.keys(KNAME).map(k=>`<span><i class="dot" style="background:${KCOL[k]}"></i>${KNAME[k]}</span>`).join('') + '<span><i class="dot" style="background:var(--accent)"></i>Punto con aviso</span><span><i class="dot" style="background:#0a2540;box-shadow:0 0 0 2px #8fd3ff"></i>Parada</span>';
 }
 
 /* ---------- gráfico ---------- */
@@ -441,9 +519,11 @@ function render(fit){
   const arr = rows[rows.length-1].clock, cnt = {};
   rows.forEach(r=>r.alerts.forEach(a=>cnt[a]=(cnt[a]||0)+1));
   const confLow = rows.filter(r=>r.conf==='Baja').length;
+  const stopSum = getStops(S.route).reduce((a,s)=>a+s.len,0);
+  renderStopList();
   $('kpis').innerHTML = [
     [fmtT(arr), 'Llegada · '+new Date(arr).toLocaleDateString('es-ES',{weekday:'long'})],
-    [Math.round(S.route.dist/1000)+' km', fmtDur((arr-dep)/1000)+' con paradas'],
+    [Math.round(S.route.dist/1000)+' km', fmtDur(S.route.dur)+' conduciendo' + (stopSum ? ' + '+fmtDur(stopSum)+' de paradas' : ', sin paradas')],
     [`${Math.round(Math.min(...temps))}° / ${Math.round(Math.max(...temps))}°`, 'Mínima / máxima en ruta'],
     [Math.round(wetKm)+' km', 'Con lluvia o nieve'],
     [Math.max(...rows.map(r=>Math.round(r.w.wind_gusts_10m||0)))+' km/h', 'Racha máxima'],
@@ -456,7 +536,7 @@ function render(fit){
   $('alerts').innerHTML = al.join('');
   const head = '<tr><th>Hora</th><th>Km</th><th>Altitud</th><th>Cielo</th><th>Temp.</th><th>Sensación</th><th>Lluvia</th><th>Prob.</th><th>Viento / rachas</th><th>Visib.</th><th>Fiabilidad</th><th>Avisos</th></tr>';
   $('tbl').innerHTML = head + rows.map(r=>{ const wx = wmo(r.w.weather_code), w = r.w, n = v => v==null ? '–' : Math.round(v);
-    return `<tr class="${r.isStop?'stop':''}"><td>${fmtT(r.clock)}${r.isStop?' · parada':''}</td><td class="num">${Math.round(r.d/1000)}</td><td class="num">${n(r.elev)} m</td>
+    return `<tr class="${r.isStop?'stop':''}"><td>${fmtT(r.clock)}${r.isStop?` · ${esc(r.stop.name)} <small>(hasta las ${fmtT(r.clock + r.stop.len*1000)})</small>`:''}</td><td class="num">${Math.round(r.d/1000)}</td><td class="num">${n(r.elev)} m</td>
       <td><i class="dot" style="background:${KCOL[wx.k]}"></i>${wx.i} ${esc(wx.t)}</td><td class="num">${n(w.temperature_2m)}°</td><td class="num">${n(w.apparent_temperature)}°</td>
       <td class="num">${(w.precipitation||0).toFixed(1)} mm</td><td class="num">${n(w.precipitation_probability)}%</td>
       <td class="num">${n(w.wind_speed_10m)} / ${n(w.wind_gusts_10m)} km/h</td><td class="num">${w.visibility==null?'–':w.visibility>=10000?'>10 km':(w.visibility/1000).toFixed(1)+' km'}</td>
@@ -485,7 +565,9 @@ $('f').addEventListener('submit', async e => {
   $('go').disabled = true;
   try{
     status(prov==='google' ? 'Calculando la ruta con Google Maps…' : 'Calculando la ruta con OpenStreetMap…');
-    S.route = prov==='google' ? await routeGoogle(o, d, dep, key) : await routeOSRM(o, d);
+    const vias = $('stopMode').value==='custom' ? S.custom.map(c=>c.q.trim()).filter(Boolean) : [];
+    S.route = prov==='google' ? await routeGoogle(o, d, vias, dep, key) : await routeOSRM(o, d, vias);
+    S.route.vias = vias;
     if(S.route.pts.length<2) throw new Error('La ruta llegó vacía.');
     status(`Ruta de ${Math.round(S.route.dist/1000)} km. Descargando previsión de varios modelos…`);
     S.dep = dep; $('shift').value = 0; $('best').innerHTML='';
@@ -500,7 +582,17 @@ $('f').addEventListener('submit', async e => {
 });
 
 $('shift').addEventListener('input', () => S.route && render(false));
-for(const id of ['every','stopEvery','stopLen']) $(id).addEventListener('change', () => S.route && render(false));
+$('every').addEventListener('change', () => S.route && render(false));
+for(const id of ['stopMode','stopEvery','stopLen']) $(id).addEventListener('change', () => { if(id==='stopLen'){ S.autoLens=[]; S.custom.forEach(c=>c.len=defLen()); } saveStops(); S.route ? render(false) : renderStopList(); });
+$('addStop').addEventListener('click', () => { S.custom.push({q:'', len:defLen()}); saveStops(); renderStopList(); $('stopList').querySelector(`[data-q="${S.custom.length-1}"]`)?.focus(); });
+$('stopList').addEventListener('input', e => { const i = e.target.dataset.q; if(i!=null){ S.custom[i].q = e.target.value; saveStops(); } });
+$('stopList').addEventListener('change', e => { const t = e.target;
+  if(t.dataset.q!=null){ renderStopList(true); return; }
+  if(t.dataset.len!=null){ S.custom[t.dataset.len].len = +t.value; saveStops(); }
+  if(t.dataset.auto!=null){ S.autoLens[t.dataset.auto] = +t.value; }
+  S.route ? render(false) : renderStopList(); });
+$('stopList').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if(!b) return;
+  S.custom.splice(+b.dataset.del, 1); saveStops(); renderStopList(); });
 $('model').addEventListener('change', () => S.route && refetch());
 $('bestBtn').addEventListener('click', () => {
   if(!S.route) return;
@@ -533,6 +625,10 @@ $('gkey').value = store.get('mr_key') || '';
 $('orig').value = store.get('mr_orig') || '';
 $('dest').value = store.get('mr_dest') || '';
 if(!$('gkey').value) $('prov').value = 'osrm';
+$('stopLen').innerHTML = lenOpts(+(store.get('mr_len')||20));
+if(store.get('mr_mode')) $('stopMode').value = store.get('mr_mode');
+if(store.get('mr_every')) $('stopEvery').value = store.get('mr_every');
+renderStopList();
 window.__MR = {S, simulate, buildRoute, decodePolyline, valueAt};
 }
 </script>

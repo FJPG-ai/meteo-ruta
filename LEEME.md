@@ -9,7 +9,7 @@ Una sola página (`index.html`), sin servidor. Ábrela en el navegador o súbela
 3. **Previsión**: para cada fila (cada 15, 30 o 60 min) se coge el punto más cercano y se interpola la previsión horaria a la hora exacta en que pasarás por allí.
 4. **Fiabilidad**: se compara el modelo elegido con ECMWF, ICON y GFS (si coinciden en lluvia sí/no y en temperatura).
 5. **Avisos**: nieve, hielo y heladas, niebla, lluvia fuerte, rachas de ≥60 y ≥80 km/h, tormenta.
-6. **Paradas de descanso** configurables (la DGT recomienda cada 2 h o 200 km).
+6. **Paradas**: automáticas (cada 2 h, 2 h 30, 3 h, 3 h 30 o 4 h) o elegidas por ti escribiendo una dirección (por ejemplo, «Estación de servicio Pina de Ebro»). Cada parada puede durar distinto tiempo. La DGT recomienda parar cada 2 h o 200 km.
 7. **Deslizador** para mover la salida ±12 h y **búsqueda de la mejor hora de salida**, sin volver a calcular la ruta.
 
 ## Clave de Google (opcional)
